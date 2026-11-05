@@ -172,7 +172,7 @@ object SmsParser {
 
     // الگوی شماره حساب/کارت (با پشتیبانی از نقطه و ستاره)
     private val LABELED_ACCT = Regex(
-        "(?<!$FA)(?:کارت|حساب|سپرده)\\s*(?:شماره\\s*)?:?\\s*([\\d.*•#×x]+)(?![\\d,*•#×x-])(?!\\s*(?:ریال|تومان))"
+        "(?<!$FA)(?:کارت|حساب|سپرده)\\s*(?:شماره\\s*)?:?\\s*([\\d.*\\-\\s#×x]{8,30})(?![\\d,*#×x-])(?!\\s*(?:ریال|تومان))"
     )
 
     private fun maskCount(s: String) = s.count { it == '*' || it == '•' || it == '#' || it == '×' || it == 'x' }
@@ -198,33 +198,43 @@ object SmsParser {
     private data class CardInfo(val accountNumber: String?, val last4: String?)
 
     private fun extractCard(text: String): CardInfo {
-        for (m in CARD_16.findAll(text)) {
-            val digits = m.value.filter { it.isDigit() }
+        // ۱. جستجوی کارت ۱۶ رقمی (با هر جداکننده‌ای مثل نقطه، خط تیره، فاصله)
+        val rawCardRegex = Regex("(?<!\\d)([\\d*•#×x]{4}[-\\s.]?[\\d*•#×x]{4}[-\\s.]?[\\d*•#×x]{4}[-\\s.]?[\\d*•#×x]{4})(?!\\d)")
+        for (m in rawCardRegex.findAll(text)) {
+            val rawStr = m.value
+            val digits = rawStr.filter { it.isDigit() }
             val before = text.substring(maxOf(0, m.range.first - 12), m.range.first)
-            if (luhn(digits) || before.contains("کارت")) return CardInfo(digits, digits.takeLast(4))
-        }
-
-        val labeledRaw = LABELED_ACCT.find(text)?.groupValues?.get(1)
-        if (labeledRaw != null) {
-            val cleaned = labeledRaw.replace(".", "").replace("*", "")
-            if (cleaned.length >= 4) {
-                return CardInfo(cleaned, cleaned.takeLast(4))
+            if (digits.length == 16 && (luhn(digits) || before.contains("کارت") || rawStr.contains("*"))) {
+                return CardInfo(digits, digits.takeLast(4))
             }
         }
 
+        // ۲. جستجو با برچسب (کارت / حساب / سپرده) - اصلاح شده برای شماره حساب‌های طولانی
+        val labeledRaw = LABELED_ACCT.find(text)?.groupValues?.get(1)
+        if (labeledRaw != null) {
+            // تمام کاراکترهای غیرعددی رو حذف می‌کنیم (نقطه، خط تیره، فاصله، ستاره و...)
+            val cleanStr = labeledRaw.replace(Regex("[^0-9]"), "")
+
+            if (cleanStr.length >= 4) {
+                // ۴ رقم آخر به عنوان last4 ذخیره می‌شه (نه ۳ رقم!)
+                val last4 = cleanStr.takeLast(4)
+                return CardInfo(cleanStr, last4)
+            }
+        }
+
+        // ۳. جستجوی ماسک شده (مثل ****1234 یا 6037**1234)
         for (m in MASKED_TOKEN.findAll(text)) {
-            if (maskCount(m.value) >= 2) return CardInfo(null, m.value.takeLast(4))
+            if (maskCount(m.value) >= 2) {
+                val digits = m.value.filter { it.isDigit() }
+                if (digits.length >= 4) return CardInfo(null, digits.takeLast(4))
+            }
         }
 
         SHORT_MASK.find(text)?.let { return CardInfo(null, it.groupValues[1]) }
 
-        if (labeledRaw != null) {
-            val cleaned = labeledRaw.replace(".", "").replace("*", "")
-            return CardInfo(null, cleaned.takeLast(4))
-        }
-
+        // ۴. اگر شماره طولانی در خط اول بود (مثل شماره حساب)
         val firstLine = text.lines().firstOrNull()?.trim() ?: ""
-        val cleanedFirstLine = firstLine.replace(".", "").replace(" ", "")
+        val cleanedFirstLine = firstLine.replace(Regex("[^0-9]"), "")
         if (cleanedFirstLine.matches(Regex("^\\d{9,}$"))) {
             return CardInfo(cleanedFirstLine, cleanedFirstLine.takeLast(4))
         }

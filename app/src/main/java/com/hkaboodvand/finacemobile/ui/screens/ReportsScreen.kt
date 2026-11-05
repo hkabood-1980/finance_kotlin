@@ -827,7 +827,7 @@ fun ReportsScreen(
                 showEditDialog = false
                 selectedTxForEdit = null
             },
-            onSave = { newType, newCategory, newAmount, newAccountId ->
+            onSave = { newType, newCategory, newAmount, newAccountId, newDescription ->
                 scope.launch {
                     try {
                         val result = repo.updateTransactionFields(
@@ -835,7 +835,8 @@ fun ReportsScreen(
                             newType = newType,
                             newCategory = newCategory,
                             newAmount = newAmount,
-                            newAccountId = newAccountId
+                            newAccountId = newAccountId,
+                            newDescription = newDescription
                         )
                         if (result.isSuccess) {
                             snackbarHostState.showSnackbar("✅ تراکنش ویرایش شد")
@@ -1099,11 +1100,13 @@ fun RPEditTransactionDialog(
     tx: Transaction,
     accounts: List<Account>,
     onDismiss: () -> Unit,
-    onSave: (type: String, category: String, amount: Double, accountId: Long) -> Unit,
+    onSave: (type: String, category: String, amount: Double, accountId: Long, description: String) -> Unit,
     onDelete: () -> Unit
+
 ) {
     var editType by remember { mutableStateOf(tx.type) }
     var editCategory by remember { mutableStateOf(tx.category) }
+    var editDescription by remember { mutableStateOf(tx.description) }
 
     // ─── مبلغ با TextFieldValue ───
     var editAmountTFV by remember {
@@ -1273,6 +1276,32 @@ fun RPEditTransactionDialog(
                         Text(text = "▼", fontSize = 10.sp, color = RP_TEXT_LIGHT)
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    "توضیحات:",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RP_TEXT,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                OutlinedTextField(
+                    value = editDescription,
+                    onValueChange = { editDescription = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    singleLine = false,
+                    maxLines = 3,
+                    placeholder = { Text("توضیحات تراکنش...", fontSize = 13.sp, color = RP_TEXT_LIGHT) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = RP_INFO_START,
+                        unfocusedBorderColor = Color(0xFFD0D7DE),
+                        focusedTextColor = RP_TEXT,
+                        unfocusedTextColor = RP_TEXT,
+                        cursorColor = RP_INFO_START
+                    )
+                )
             }
         },
         confirmButton = {
@@ -1285,7 +1314,8 @@ fun RPEditTransactionDialog(
                         editType,
                         editCategory.ifEmpty { "سایر" },
                         amount,
-                        account.id
+                        account.id,
+                        editDescription
                     )
                 },
                 colors = ButtonDefaults.textButtonColors(contentColor = RP_SUCCESS_END)
@@ -1676,7 +1706,19 @@ fun RPTransactionRow(
                 fontSize = 11.sp,
                 color = RP_TEXT_LIGHT
             )
+            // ─── خط توضیحات (ریز) ───
+            if (tx.description.isNotEmpty()) {
+                Text(
+                    text = tx.description,
+                    fontSize = 10.sp, // فونت ریزتر
+                    color = RP_TEXT_LIGHT.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+
         }
+
         Text(
             text = "${if (tx.type == "هزینه") "-" else "+"}${formatShortMoneyRP(tx.amount)}",
             fontSize = 14.sp,

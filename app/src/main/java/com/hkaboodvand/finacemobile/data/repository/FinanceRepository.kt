@@ -334,9 +334,19 @@ class FinanceRepository(private val db: AppDatabase) {
     ): Long {
         val now = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
 
+        // حذف رکوردهای قبلی برای همین حساب (تا دیتابیس شلوغ نشه)
+        // این کار باعث می‌شه هر بار اطلاعات جدیدتر جایگزین قبلی بشه
+        val allMappings = db.smsDao().getAllMappingsOnce()
+        for (m in allMappings) {
+            if (m.accountId == accountId && (m.cardLast4 == cardLast4 || m.accountNumber == accountNumber || m.bankName == bankName)) {
+                db.smsDao().deleteMapping(m.id)
+            }
+        }
+
+        // ذخیره اطلاعات جدید
         val mappingId = db.smsDao().insertMapping(
             SmsMapping(
-                accountNumber = accountNumber.ifEmpty { sender },
+                accountNumber = accountNumber.ifEmpty { cardLast4 },
                 cardLast4 = cardLast4,
                 accountId = accountId,
                 bankName = bankName,
@@ -350,18 +360,16 @@ class FinanceRepository(private val db: AppDatabase) {
         for (sms in allPending) {
             var isMatch = false
 
-            // ۱. با شماره کارت
+            // ۱. تطبیق با شماره کارت
             if (cardLast4.isNotEmpty() && sms.parsedCard == cardLast4) isMatch = true
 
-            // ۲. با شماره حساب (اگه توی متن پیامک باشه)
-            if (!isMatch && accountNumber.isNotEmpty()) {
-                if (sms.body.contains(accountNumber)) isMatch = true
-            }
+            // ۲. تطبیق با شماره حساب
+            if (!isMatch && accountNumber.isNotEmpty() && sms.body.contains(accountNumber)) isMatch = true
 
-            // ۳. با بانک (اگه فقط یک حساب از اون بانک باشه)
+            // ۳. تطبیق با بانک (فقط اگر پیامک هیچ شماره کارتی نداشته باشه)
             if (!isMatch && bankName.isNotEmpty()) {
                 val smsBank = SmsParser.detectBank(sms.sender, sms.body)
-                if (smsBank == bankName) isMatch = true
+                if (smsBank == bankName && sms.parsedCard.isNullOrEmpty()) isMatch = true
             }
 
             if (isMatch && sms.confidence >= 85 && sms.parsedAmount != null && sms.parsedType != null) {
@@ -398,7 +406,8 @@ class FinanceRepository(private val db: AppDatabase) {
         newType: String,
         newCategory: String,
         newAmount: Double,
-        newAccountId: Long
+        newAccountId: Long,
+        newDescription: String
     ): Result<Unit> {
         return try {
             val oldTx = txDao.getById(transactionId)
@@ -408,7 +417,18 @@ class FinanceRepository(private val db: AppDatabase) {
             val oldType = oldTx.type
             val oldAccountId = oldTx.accountId
 
-            // برگردوندن اثر تراکنش قدیمی روی موجودی
+            // ۱. اگر فقط توضیحات یا دسته عوض شده (مبلغ، نوع و حساب تغییر نکرده)
+            if (oldAccountId == newAccountId && oldAmount == newAmount && oldType == newType) {
+                txDao.update(
+                    oldTx.copy(
+                        category = newCategory,
+                        description = newDescription
+                    )
+                )
+                return Result.success(Unit)
+            }
+
+            // ۲. برگرداندن اثر تراکنش قدیمی (اگر حساب قبلی وجود داشته باشد)
             val oldAccount = accountDao.getById(oldAccountId)
             if (oldAccount != null) {
                 val revertedBalance = when (oldType) {
@@ -419,35 +439,34 @@ class FinanceRepository(private val db: AppDatabase) {
                 accountDao.updateBalance(oldAccountId, revertedBalance)
             }
 
-            // اعمال تراکنش جدید
+            // ۳. اعمال اثر تراکنش جدید روی حساب جدید
             val newAccount = accountDao.getById(newAccountId)
                 ?: return Result.failure(Exception("حساب جدید پیدا نشد"))
 
-            val currentNewBalance = newAccount.balance
             val newBalance = when (newType) {
-                "درآمد" -> currentNewBalance + newAmount
+                "درآمد" -> newAccount.balance + newAmount
                 "هزینه", "پس‌انداز" -> {
-                    if (currentNewBalance < newAmount) {
-                        // برگردون اثر قبلی
+                    if (newAccount.balance < newAmount) {
                         if (oldAccount != null) {
                             accountDao.updateBalance(oldAccountId, oldAccount.balance)
                         }
                         return Result.failure(Exception("موجودی کافی نیست"))
                     }
-                    currentNewBalance - newAmount
+                    newAccount.balance - newAmount
                 }
-                else -> currentNewBalance
+                else -> newAccount.balance
             }
 
             accountDao.updateBalance(newAccountId, newBalance)
 
-            // آپدیت تراکنش
+            // ۴. ذخیره تغییرات تراکنش
             txDao.update(
                 oldTx.copy(
                     accountId = newAccountId,
                     type = newType,
                     category = newCategory,
                     amount = newAmount,
+                    description = newDescription,
                     balanceAfter = newBalance
                 )
             )
@@ -493,17 +512,22 @@ class FinanceRepository(private val db: AppDatabase) {
         newAmount: Double?,
         newType: String?,
         newCategory: String?,
-        newAccountId: Long?
+        newAccountId: Long?,
+        newDescription: String? // 👈 این پارامتر اضافه شد
     ): Result<Unit> {
         return try {
             val sms = db.smsDao().getSmsById(smsId)
                 ?: return Result.failure(Exception("پیامک پیدا نشد"))
 
+            // چون SmsQueue فیلد توضیحات نداره، اگه توضیحات جدید وارد شده بود، جایگزین body می‌کنیم
+            val newBody = if (!newDescription.isNullOrBlank()) newDescription else sms.body
+
             db.smsDao().updateSms(
                 sms.copy(
                     parsedAmount = newAmount ?: sms.parsedAmount,
                     parsedType = newType ?: sms.parsedType,
-                    accountId = newAccountId ?: sms.accountId
+                    accountId = newAccountId ?: sms.accountId,
+                    body = newBody // 👈 توضیحات در body ذخیره می‌شه
                 )
             )
             Result.success(Unit)
@@ -520,7 +544,8 @@ class FinanceRepository(private val db: AppDatabase) {
         accountId: Long,
         category: String,
         amount: Double,
-        type: String
+        type: String,
+        description: String // 👈 این پارامتر اضافه شد
     ): Result<Long> {
         return try {
             val sms = db.smsDao().getSmsById(smsId)
@@ -533,7 +558,7 @@ class FinanceRepository(private val db: AppDatabase) {
                 category = category,
                 amount = amount,
                 place = sms.sender,
-                description = sms.body.take(100)
+                description = if (description.isNotBlank()) description else sms.body.take(100) // 👈 استفاده از توضیحات جدید
             )
 
             if (txResult.isSuccess) {

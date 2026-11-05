@@ -59,33 +59,24 @@ class SmsReceiver : BroadcastReceiver() {
         if (parsed.isFailed || parsed.confidence < 50) return
         if (db.smsDao().isSmsExists(body, now) > 0) return
 
-        // ─── جستجوی mapping با الویت‌بندی دقیق ───
         var mapping: SmsMapping? = null
 
-        // اولویت ۱: شماره کارت (۴ رقم آخر) - دقیق‌ترین
+        // ۱. تطبیق دقیق با شماره کارت (۴ رقم آخر)
         if (!parsed.cardLast4.isNullOrEmpty()) {
             mapping = db.smsDao().getMappingByCardLast4(parsed.cardLast4!!)
         }
 
-        // اولویت ۲: شماره حساب کامل
+        // ۲. تطبیق دقیق با شماره حساب کامل
         if (mapping == null && !parsed.accountNumber.isNullOrEmpty()) {
             mapping = db.smsDao().getMappingByAccountNumber(parsed.accountNumber!!)
         }
 
-        // اولویت ۳: ترکیب بانک + کارت (برای چند حساب از یک بانک)
+        // ۳. تطبیق با بانک + ۴ رقم کارت
         if (mapping == null && !parsed.cardLast4.isNullOrEmpty() && parsed.bank != SmsParser.UNKNOWN_BANK) {
             mapping = db.smsDao().getMappingByBankAndCard(parsed.bank, parsed.cardLast4!!)
         }
 
-        // اولویت ۴: فقط بانک (فقط اگر یک حساب از اون بانک باشه)
-        if (mapping == null && parsed.bank != SmsParser.UNKNOWN_BANK) {
-            val count = db.smsDao().countMappingsByBank(parsed.bank)
-            if (count == 1) {
-                mapping = db.smsDao().getMappingByBankName(parsed.bank)
-            }
-        }
-
-        // اگه mapping پیدا شد + اطمینان >= 85 → خودکار
+        // اگر با اطمینان بالا به حساب وصل شد، خودکار ثبت کن
         if (mapping != null && mapping.autoApprove &&
             parsed.confidence >= 85 &&
             parsed.amount != null &&
@@ -114,12 +105,12 @@ class SmsReceiver : BroadcastReceiver() {
             }
         }
 
-        // در غیر این صورت، توی صف بذار
+        // در غیر این صورت (هیچ تطبیقی پیدا نشد)، حساب را null بگذار تا کاربر خودش انتخاب کند
         db.smsDao().insertSms(
             SmsQueue(
                 sender = sender, body = body, receivedAt = now, status = "pending",
                 parsedAmount = parsed.amount, parsedType = parsed.type,
-                parsedCard = parsed.cardLast4, accountId = mapping?.accountId,
+                parsedCard = parsed.cardLast4, accountId = null,
                 confidence = parsed.confidence, isFailed = parsed.isFailed,
                 isReversal = parsed.isReversal, jalaliDateTime = parsed.jalaliDateTime
             )

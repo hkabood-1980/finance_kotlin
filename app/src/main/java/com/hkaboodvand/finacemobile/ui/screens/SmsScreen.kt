@@ -325,7 +325,7 @@ fun SmsScreen(
                 showEditDialog = false
                 selectedSmsForEdit = null
             },
-            onSaveAndApprove = { accountId, category, amount, type ->
+            onSaveAndApprove = { accountId, category, amount, type , description ->
                 scope.launch {
                     try {
                         val result = repo.approveSmsEdited(
@@ -333,7 +333,8 @@ fun SmsScreen(
                             accountId = accountId,
                             category = category,
                             amount = amount,
-                            type = type
+                            type = type,
+                            description = description
                         )
                         if (result.isSuccess) {
                             snackbarHostState.showSnackbar("✅ پیامک ثبت شد")
@@ -365,7 +366,7 @@ fun SmsScreen(
                     selectedSmsForEdit = null
                 }
             },
-            onSaveOnly = { accountId, category, amount, type ->
+            onSaveOnly = { accountId, category, amount, type, description ->
                 scope.launch {
                     try {
                         repo.updateSmsFull(
@@ -373,7 +374,8 @@ fun SmsScreen(
                             newAmount = amount,
                             newType = type,
                             newCategory = category,
-                            newAccountId = accountId
+                            newAccountId = accountId,
+                            newDescription = description
                         )
                         snackbarHostState.showSnackbar("✅ پیامک ذخیره شد (تأیید نشد)")
                     } catch (e: Exception) {
@@ -881,8 +883,8 @@ fun SmsEditDialog(
     sms: SmsQueue,
     accounts: List<Account>,
     onDismiss: () -> Unit,
-    onSaveAndApprove: (accountId: Long, category: String, amount: Double, type: String) -> Unit,
-    onSaveOnly: (accountId: Long, category: String, amount: Double, type: String) -> Unit
+    onSaveAndApprove: (accountId: Long, category: String, amount: Double, type: String, description: String) -> Unit, // 👈 تغییر کرد
+    onSaveOnly: (accountId: Long, category: String, amount: Double, type: String, description: String) -> Unit // 👈 تغییر کرد
 ) {
     var editType by remember { mutableStateOf(sms.parsedType ?: "هزینه") }
     var editCategory by remember { mutableStateOf("پیامک بانکی") }
@@ -893,6 +895,8 @@ fun SmsEditDialog(
             else ""
         )
     }
+    var editDescription by remember { mutableStateOf("") }
+
     var selectedAccount by remember {
         mutableStateOf(
             accounts.find { it.id == sms.accountId } ?: accounts.firstOrNull()
@@ -1012,7 +1016,31 @@ fun SmsEditDialog(
                         cursorColor = SMS_CYAN_START
                     )
                 )
+                Spacer(modifier = Modifier.height(12.dp))
 
+                Text(
+                    "توضیحات:",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SMS_TEXT,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                OutlinedTextField(
+                    value = editDescription,
+                    onValueChange = { editDescription = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    singleLine = false,
+                    maxLines = 3,
+                    placeholder = { Text("توضیحات اضافه کنید...", fontSize = 13.sp, color = SMS_TEXT_LIGHT) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SMS_CYAN_START,
+                        unfocusedBorderColor = Color(0xFFD0D7DE),
+                        focusedTextColor = SMS_TEXT,
+                        unfocusedTextColor = SMS_TEXT,
+                        cursorColor = SMS_CYAN_START
+                    )
+                )
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
@@ -1058,7 +1086,8 @@ fun SmsEditDialog(
                         account.id,
                         editCategory.ifEmpty { "پیامک بانکی" },
                         amount,
-                        editType
+                        editType,
+                        editDescription
                     )
                 },
                 colors = ButtonDefaults.textButtonColors(contentColor = SMS_SUCCESS_END)
@@ -1077,7 +1106,8 @@ fun SmsEditDialog(
                             account.id,
                             editCategory.ifEmpty { "پیامک بانکی" },
                             amount,
-                            editType
+                            editType,
+                            editDescription
                         )
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = SMS_WARNING_END)

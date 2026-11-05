@@ -100,13 +100,7 @@ object SmsSyncHelper {
             mapping = db.smsDao().getMappingByBankAndCard(parsed.bank, parsed.cardLast4!!)
         }
 
-        // اولویت ۴: فقط بانک (فقط اگر یک حساب باشه)
-        if (mapping == null && parsed.bank != SmsParser.UNKNOWN_BANK) {
-            val count = db.smsDao().countMappingsByBank(parsed.bank)
-            if (count == 1) {
-                mapping = db.smsDao().getMappingByBankName(parsed.bank)
-            }
-        }
+
 
         // خودکار با اطمینان >= 85
         if (mapping != null && mapping.autoApprove &&
