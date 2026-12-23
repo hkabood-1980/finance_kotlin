@@ -184,6 +184,13 @@ fun ReportsScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var txToDelete by remember { mutableStateOf<Transaction?>(null) }
 
+    // ─── فیلتر دسته (تغییر ۲) ───
+    var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
+
+    // ─── دسته‌های سفارشی (تغییر ۳) ───
+    var customExpenseCategories by remember { mutableStateOf<List<String>>(emptyList()) }
+    var customIncomeCategories by remember { mutableStateOf<List<String>>(emptyList()) }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
@@ -200,6 +207,21 @@ fun ReportsScreen(
     LaunchedEffect(Unit) {
         repo.getAllAccounts().collect { list -> accounts = list }
     }
+    LaunchedEffect(Unit) {
+        repo.getCategoriesByType("هزینه").collect { list ->
+            customExpenseCategories = list.map { it.name }
+        }
+    }
+    LaunchedEffect(Unit) {
+        repo.getCategoriesByType("درآمد").collect { list ->
+            customIncomeCategories = list.map { it.name }
+        }
+    }
+
+    // وقتی بازه/نوع/حساب عوض شد، فیلتر دسته ریست بشه
+    LaunchedEffect(selectedRange, selectedType, selectedAccountId) {
+        selectedCategoryFilter = null
+    }
 
     val filteredTransactions = allTransactions.filter { tx ->
         val accountOk = selectedAccountId == null || tx.accountId == selectedAccountId
@@ -213,6 +235,12 @@ fun ReportsScreen(
             else -> true
         }
         accountOk && typeOk && rangeOk
+    }
+
+    val displayedTransactions = if (selectedCategoryFilter != null) {
+        filteredTransactions.filter { it.category == selectedCategoryFilter }
+    } else {
+        filteredTransactions
     }
 
     val barChartIncome = allTransactions.filter { tx ->
@@ -519,6 +547,7 @@ fun ReportsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clickable { selectedCategoryFilter = category }
                                     .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -551,6 +580,8 @@ fun ReportsScreen(
                                         color = RP_TEXT_LIGHT
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = "◀", fontSize = 12.sp, color = RP_TEXT_LIGHT)
                             }
                             HorizontalDivider(color = Color(0xFFE2EBF5))
                         }
@@ -601,12 +632,27 @@ fun ReportsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(text = "📋", fontSize = 22.sp)
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "تراکنش‌ها (${filteredTransactions.size})",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = RP_TEXT
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "تراکنش‌ها (${if (selectedCategoryFilter != null) displayedTransactions.size else filteredTransactions.size})",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = RP_TEXT
+                            )
+                            if (selectedCategoryFilter != null) {
+                                Text(
+                                    text = "🏷️ دسته: $selectedCategoryFilter",
+                                    fontSize = 12.sp,
+                                    color = RP_INFO_END,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (selectedCategoryFilter != null) {
+                            TextButton(onClick = { selectedCategoryFilter = null }) {
+                                Text("❌ حذف فیلتر", fontSize = 12.sp, color = RP_DANGER_END)
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -619,7 +665,7 @@ fun ReportsScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    if (filteredTransactions.isEmpty()) {
+                    if (displayedTransactions.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -635,7 +681,7 @@ fun ReportsScreen(
                             )
                         }
                     } else {
-                        filteredTransactions.take(50).forEach { tx ->
+                        displayedTransactions.take(50).forEach { tx ->
                             RPTransactionRow(
                                 tx = tx,
                                 accounts = accounts,
@@ -823,6 +869,8 @@ fun ReportsScreen(
         RPEditTransactionDialog(
             tx = selectedTxForEdit!!,
             accounts = accounts,
+            customExpenseCategories = customExpenseCategories,
+            customIncomeCategories = customIncomeCategories,
             onDismiss = {
                 showEditDialog = false
                 selectedTxForEdit = null
@@ -857,6 +905,16 @@ fun ReportsScreen(
                 showEditDialog = false
                 selectedTxForEdit = null
                 showDeleteDialog = true
+            },
+            onAddCategory = { name, type ->
+                scope.launch {
+                    val result = repo.addCustomCategory(name, type)
+                    if (result.isFailure) {
+                        snackbarHostState.showSnackbar(
+                            "❌ ${result.exceptionOrNull()?.message}"
+                        )
+                    }
+                }
             }
         )
     }
@@ -1092,23 +1150,24 @@ fun RPBarColumn(
 }
 
 // ─────────────────────────────────────────
-// دیالوگ ویرایش تراکنش (با اصلاح باگ کاما)
+// دیالوگ ویرایش تراکنش
 // ─────────────────────────────────────────
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RPEditTransactionDialog(
     tx: Transaction,
     accounts: List<Account>,
+    customExpenseCategories: List<String>,
+    customIncomeCategories: List<String>,
     onDismiss: () -> Unit,
     onSave: (type: String, category: String, amount: Double, accountId: Long, description: String) -> Unit,
-    onDelete: () -> Unit
-
+    onDelete: () -> Unit,
+    onAddCategory: (name: String, type: String) -> Unit
 ) {
     var editType by remember { mutableStateOf(tx.type) }
     var editCategory by remember { mutableStateOf(tx.category) }
     var editDescription by remember { mutableStateOf(tx.description) }
 
-    // ─── مبلغ با TextFieldValue ───
     var editAmountTFV by remember {
         val initialAmount = formatNumberWithCommaRP(tx.amount.toLong().toString())
         mutableStateOf(
@@ -1343,13 +1402,20 @@ fun RPEditTransactionDialog(
     )
 
     if (showCategoryMenu) {
+        val allCategories = if (editType == "هزینه") {
+            (RP_EXPENSE_CATEGORIES + customExpenseCategories).distinct()
+        } else {
+            (RP_INCOME_CATEGORIES + customIncomeCategories).distinct()
+        }
         RPCategoryPickerDialog(
-            currentCategories = if (editType == "هزینه") RP_EXPENSE_CATEGORIES
-            else RP_INCOME_CATEGORIES,
+            currentCategories = allCategories,
             currentCategory = editCategory,
             onSelect = { cat ->
                 editCategory = cat
                 showCategoryMenu = false
+            },
+            onAddCustomCategory = { name ->
+                onAddCategory(name, editType)
             },
             onDismiss = { showCategoryMenu = false }
         )
@@ -1396,6 +1462,7 @@ fun RPCategoryPickerDialog(
     currentCategories: List<String>,
     currentCategory: String,
     onSelect: (String) -> Unit,
+    onAddCustomCategory: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var customCategory by remember { mutableStateOf("") }
@@ -1445,7 +1512,9 @@ fun RPCategoryPickerDialog(
                 TextButton(
                     onClick = {
                         if (customCategory.isNotBlank()) {
-                            onSelect(customCategory.trim())
+                            val trimmed = customCategory.trim()
+                            onAddCustomCategory(trimmed)
+                            onSelect(trimmed)
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -1453,7 +1522,7 @@ fun RPCategoryPickerDialog(
                         contentColor = RP_SUCCESS_END
                     )
                 ) {
-                    Text("✅ تأیید دسته دلخواه", fontWeight = FontWeight.Bold)
+                    Text("✅ تأیید و ذخیره دسته", fontWeight = FontWeight.Bold)
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1706,17 +1775,15 @@ fun RPTransactionRow(
                 fontSize = 11.sp,
                 color = RP_TEXT_LIGHT
             )
-            // ─── خط توضیحات (ریز) ───
             if (tx.description.isNotEmpty()) {
                 Text(
                     text = tx.description,
-                    fontSize = 10.sp, // فونت ریزتر
+                    fontSize = 10.sp,
                     color = RP_TEXT_LIGHT.copy(alpha = 0.8f),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
             }
-
         }
 
         Text(

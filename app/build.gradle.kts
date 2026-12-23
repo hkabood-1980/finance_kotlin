@@ -23,8 +23,8 @@ android {
         applicationId = "com.hkaboodvand.finacemobile"
         minSdk = 29
         targetSdk = 34
-        versionCode = 8
-        versionName = "3.2"
+        versionCode = 9
+        versionName = "3.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -33,6 +33,8 @@ import com.hkaboodvand.finacemobile.data.repository.FinanceRepository
 import com.hkaboodvand.finacemobile.ui.navigation.Routes
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 // ─────────────────────────────────────────
@@ -91,14 +93,37 @@ fun HomeScreen(
     var initialBalance by remember { mutableStateOf(0.0) }
     var isDarkMode by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        scope.launch { repo.getTotalIncome().collect { totalIncome = it } }
-        scope.launch { repo.getTotalExpense().collect { totalExpense = it } }
+    // ─── انتخاب بازه زمانی ───
+    var selectedPeriod by remember { mutableStateOf("همه") } // "ماه" | "سال" | "همه"
+    val currentYearMonth = remember {
+        SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+    }
+    val currentYear = remember { currentYearMonth.take(4) }
+
+    LaunchedEffect(selectedPeriod) {
+        // درآمد
+        scope.launch {
+            when (selectedPeriod) {
+                "ماه" -> repo.getMonthlyIncome(currentYearMonth).collect { totalIncome = it }
+                "سال" -> repo.getYearlyIncome(currentYear).collect { totalIncome = it }
+                else -> repo.getAllIncome().collect { totalIncome = it }
+            }
+        }
+        // هزینه
+        scope.launch {
+            when (selectedPeriod) {
+                "ماه" -> repo.getMonthlyExpense(currentYearMonth).collect { totalExpense = it }
+                "سال" -> repo.getYearlyExpense(currentYear).collect { totalExpense = it }
+                else -> repo.getAllExpense().collect { totalExpense = it }
+            }
+        }
+        // موجودی کل
         scope.launch {
             repo.getAllAccounts().collect { accounts ->
                 totalBalance = accounts.sumOf { it.balance }
             }
         }
+        // موجودی اولیه
         scope.launch { repo.getTotalInitialBalance().collect { initialBalance = it } }
     }
 
@@ -136,6 +161,45 @@ fun HomeScreen(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // ─── انتخاب بازه زمانی ───
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("ماه", "سال", "همه").forEach { period ->
+                    val isSelected = selectedPeriod == period
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clickable { selectedPeriod = period },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) COLOR_PRIMARY_START else Color.White
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = when (period) {
+                                    "ماه" -> "ماهانه"
+                                    "سال" -> "سالانه"
+                                    else -> "همه"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) Color.White else TEXT_DARK
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             // ─── کارت درآمد و هزینه ───
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -144,7 +208,7 @@ fun HomeScreen(
                 StatCard(
                     icon = Icons.Default.ArrowUpward,
                     title = "درآمد کل",
-                    value = totalIncome - initialBalance,
+                    value = totalIncome,
                     startColor = COLOR_SUCCESS_START,
                     endColor = COLOR_SUCCESS_END,
                     modifier = Modifier.weight(1f)
@@ -184,11 +248,25 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(horizontalAlignment = Alignment.Start) {
-                            Text(text = "💰 موجودی کل", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "💰 موجودی کل",
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text(text = "موجودی اولیه: ${formatMoneyHome(initialBalance)}", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                            Text(
+                                text = "موجودی اولیه: ${formatMoneyHome(initialBalance)}",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 12.sp
+                            )
                         }
-                        Text(text = formatMoneyHome(totalBalance), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = formatMoneyHome(totalBalance),
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -198,7 +276,7 @@ fun HomeScreen(
             // ─── دکمه‌های منو (با رنگ‌های اختصاصی شما) ───
             val menuItems = listOf(
                 MenuItem("💳 نمایش کارت‌ها", Icons.Default.CreditCard, COLOR_PRIMARY_START, COLOR_PRIMARY_END, Routes.CARD_LIST),
-                MenuItem("➕ ثبت حساب", Icons.Default.AddCircle, COLOR_CYAN_START_card, COLOR_CYAN_END_card, Routes.ADD_CARD), // رنگ اختصاصی شما
+                MenuItem("➕ ثبت حساب", Icons.Default.AddCircle, COLOR_CYAN_START_card, COLOR_CYAN_END_card, Routes.ADD_CARD),
                 MenuItem("💵 ثبت درآمد", Icons.Default.Money, COLOR_SUCCESS_START, COLOR_SUCCESS_END, Routes.INCOME),
                 MenuItem("💸 ثبت هزینه", Icons.Default.ShoppingCart, COLOR_DANGER_START, COLOR_DANGER_END, Routes.EXPENSE),
                 MenuItem("🔁 انتقال", Icons.Default.SwapHoriz, COLOR_WARNING_START, COLOR_WARNING_END, Routes.TRANSFER),
@@ -263,9 +341,18 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(imageVector = Icons.Default.CloudUpload, contentDescription = "پشتیبان", tint = Color.White)
+                        Icon(
+                            imageVector = Icons.Default.CloudUpload,
+                            contentDescription = "پشتیبان",
+                            tint = Color.White
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "💾 پشتیبان‌گیری", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "💾 پشتیبان‌گیری",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -308,9 +395,18 @@ fun StatCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(imageVector = icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(24.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(text = title, fontSize = 13.sp, color = Color.White.copy(alpha = 0.95f))
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    color = Color.White.copy(alpha = 0.95f)
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = formatMoneyHome(value),
